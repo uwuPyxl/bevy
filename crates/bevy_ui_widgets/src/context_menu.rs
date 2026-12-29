@@ -452,7 +452,7 @@ mod tests {
         app.add_plugins((
             TaskPoolPlugin::default(),
             AssetPlugin::default(),
-            bevy_transform::TransformPlugin,
+            bevy_transform::TransformPlugin::<ChildOf>::default(),
             bevy_text::TextPlugin,
             UiPlugin,
             InputPlugin,

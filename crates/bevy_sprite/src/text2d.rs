@@ -452,7 +452,7 @@ mod tests {
 
     fn setup(scale_factor: f32, text_bundle: impl Bundle) -> (App, Entity, Entity) {
         let mut app = App::new();
-        app.add_plugins((TransformPlugin, VisibilityPlugin))
+        app.add_plugins((TransformPlugin::<ChildOf>::default(), VisibilityPlugin))
             .init_resource::<Assets<bevy_mesh::Mesh>>()
             .init_resource::<Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>>()
             .init_resource::<Assets<Font>>()

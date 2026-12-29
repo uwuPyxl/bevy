@@ -54,7 +54,13 @@ impl PipelineBench {
         let movers = world.query::<&mut Transform>();
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
 
         Self {
             world,

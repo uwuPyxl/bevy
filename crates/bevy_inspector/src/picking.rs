@@ -936,7 +936,7 @@ mod tests {
             TaskPoolPlugin::default(),
             bevy_time::TimePlugin,
             AssetPlugin::default(),
-            bevy_transform::TransformPlugin,
+            bevy_transform::TransformPlugin::<ChildOf>::default(),
             CameraPlugin,
             bevy_text::TextPlugin,
             UiPlugin,

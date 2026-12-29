@@ -41,7 +41,10 @@ impl WorldBench {
         let movers = spawn_entities(&mut world);
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms));
+        schedule.add_systems((
+            propagate_transforms::<ChildOf>,
+            sync_simple_transforms::<ChildOf>,
+        ));
 
         // Warm steady-state caches / archetype paths once.
         schedule.run(&mut world);
@@ -219,7 +222,13 @@ impl ReparentBench {
         }
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
 
         schedule.run(&mut world);
 

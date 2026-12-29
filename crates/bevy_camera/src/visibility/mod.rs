@@ -1373,7 +1373,7 @@ mod test {
             TaskPoolPlugin::default(),
             bevy_asset::AssetPlugin::default(),
             bevy_mesh::MeshPlugin,
-            bevy_transform::TransformPlugin,
+            bevy_transform::TransformPlugin::<ChildOf>::default(),
             VisibilityPlugin,
         ));
 
@@ -1509,7 +1509,7 @@ mod test {
             TaskPoolPlugin::default(),
             bevy_asset::AssetPlugin::default(),
             bevy_mesh::MeshPlugin,
-            bevy_transform::TransformPlugin,
+            bevy_transform::TransformPlugin::<ChildOf>::default(),
             VisibilityPlugin,
         ));
         app

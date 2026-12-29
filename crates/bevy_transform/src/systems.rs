@@ -51,19 +51,19 @@ pub fn propagate_transforms_for<F: QueryFilter + 'static>(
 ///
 /// Third party plugins should ensure that this is used in concert with
 /// [`propagate_transforms`]
-pub fn sync_simple_transforms(
+pub fn sync_simple_transforms<R: Relationship>(
     mut query: ParamSet<(
         Query<
             (&Transform, &mut GlobalTransform),
             (
                 Or<(Changed<Transform>, Added<GlobalTransform>)>,
-                Without<ChildOf>,
-                Without<Children>,
+                Without<R>,
+                Without<R::RelationshipTarget>,
             ),
         >,
-        Query<(Ref<Transform>, &mut GlobalTransform), (Without<ChildOf>, Without<Children>)>,
+        Query<(Ref<Transform>, &mut GlobalTransform), (Without<R>, Without<R::RelationshipTarget>)>,
     )>,
-    mut orphaned: RemovedComponents<ChildOf>,
+    mut orphaned: RemovedComponents<R>,
 ) {
     // Update changed entities.
     #[cfg(feature = "multi_threaded")]
@@ -148,16 +148,16 @@ impl PropagationSources {
 
 /// Base query filters for all entities in [`propagate_transforms`].
 /// This requires both [`Transform`] and [`GlobalTransform`] because otherwise there's nothing to propagate from or to.
-/// Additionally this requires at least [`ChildOf`] or [`Children`], because otherwise the entity would be handled by
+/// Additionally this requires at least `R` or `R::RelationshipTarget`, because otherwise the entity would be handled by
 /// [`sync_simple_transforms`] in a more efficient way.
-type BaseQueryFilter = (
+type BaseQueryFilter<R> = (
     With<Transform>,
     With<GlobalTransform>,
-    Or<(With<ChildOf>, With<Children>)>,
+    Or<(With<R>, With<<R as Relationship>::RelationshipTarget>)>,
 );
 
 #[derive(SystemParam)]
-struct NonStaticRootParams<'w, 's> {
+struct NonStaticRootParams<'w, 's, R: Relationship> {
     root_query: Query<
         'w,
         's,
@@ -166,24 +166,28 @@ struct NonStaticRootParams<'w, 's> {
             Ref<'static, Transform>,
             &'static mut GlobalTransform,
         ),
-        (BaseQueryFilter, Without<ChildOf>, With<Children>),
+        (
+            BaseQueryFilter<R>,
+            Without<R>,
+            With<<R as Relationship>::RelationshipTarget>,
+        ),
     >,
-    orphaned: RemovedComponents<'w, 's, ChildOf>,
+    orphaned: RemovedComponents<'w, 's, R>,
     orphaned_entities: Local<'s, Vec<Entity>>,
 }
 
 /// System parameters for performing transform propagation.
 #[derive(SystemParam)]
-pub struct PropagateTransformsParams<'w, 's> {
+pub struct PropagateTransformsParams<'w, 's, R: Relationship> {
     static_optimizations: Res<'w, StaticTransformOptimizations>,
 
     shared_params: ParamSet<
         'w,
         's,
         (
-            MarkDirtySubtreesParams<'static, 'static>,
-            NonStaticRootParams<'static, 'static>,
-            PropagateTransformParams<'static, 'static>,
+            MarkDirtySubtreesParams<'static, 'static, R>,
+            NonStaticRootParams<'static, 'static, R>,
+            PropagateTransformParams<'static, 'static, R>,
         ),
     >,
 
@@ -198,7 +202,7 @@ pub struct PropagateTransformsParams<'w, 's> {
 /// Configure behavior with [`StaticTransformOptimizations`].
 ///
 /// Third party plugins should ensure that this is used in concert with [`sync_simple_transforms`].
-pub fn propagate_transforms(params: PropagateTransformsParams) {
+pub fn propagate_transforms<R: Relationship>(params: PropagateTransformsParams<R>) {
     let PropagateTransformsParams {
         static_optimizations,
         mut shared_params,
@@ -263,25 +267,26 @@ pub fn propagate_transforms(params: PropagateTransformsParams) {
 type TablesQueryData = (TableId, &'static Table, TableRow);
 
 type ChangedQueryData = (TableId, TableRow, Entity);
-type ChangedQueryFilter = (Or<(Changed<Transform>, Changed<ChildOf>, Added<GlobalTransform>)>,);
-type ChangedQuery<'w, 's> = Query<'w, 's, ChangedQueryData, (ChangedQueryFilter, BaseQueryFilter)>;
+type ChangedQueryFilter<R> = (Or<(Changed<Transform>, Changed<R>, Added<GlobalTransform>)>,);
+type ChangedQuery<'w, 's, R> =
+    Query<'w, 's, ChangedQueryData, (ChangedQueryFilter<R>, BaseQueryFilter<R>)>;
 
-type TransformsQuery<'w, 's> =
-    Query<'w, 's, (&'static Transform, &'static mut GlobalTransform), BaseQueryFilter>;
-type TransformQueries<'w, 's> = (ChangedQuery<'w, 's>, TransformsQuery<'w, 's>);
+type TransformsQuery<'w, 's, R> =
+    Query<'w, 's, (&'static Transform, &'static mut GlobalTransform), BaseQueryFilter<R>>;
+type TransformQueries<'w, 's, R> = (ChangedQuery<'w, 's, R>, TransformsQuery<'w, 's, R>);
 
 #[derive(SystemParam)]
-struct MarkDirtySubtreesParams<'w, 's> {
-    tables: Query<'w, 's, TablesQueryData, BaseQueryFilter>,
-    parents: Query<'w, 's, &'static ChildOf, BaseQueryFilter>,
-    orphaned: RemovedComponents<'w, 's, ChildOf>,
-    param_set: ParamSet<'w, 's, TransformQueries<'static, 'static>>,
+struct MarkDirtySubtreesParams<'w, 's, R: Relationship> {
+    tables: Query<'w, 's, TablesQueryData, BaseQueryFilter<R>>,
+    parents: Query<'w, 's, &'static R, BaseQueryFilter<R>>,
+    orphaned: RemovedComponents<'w, 's, R>,
+    param_set: ParamSet<'w, 's, TransformQueries<'static, 'static, R>>,
 }
 
-struct MarkDirtySubtreesTaskRunner<'w, 's, 'p> {
-    tables: Query<'w, 's, TablesQueryData, BaseQueryFilter>,
-    parents: Query<'w, 's, &'static ChildOf, BaseQueryFilter>,
-    transforms: TransformsQuery<'w, 's>,
+struct MarkDirtySubtreesTaskRunner<'w, 's, 'p, R: Relationship> {
+    tables: Query<'w, 's, TablesQueryData, BaseQueryFilter<R>>,
+    parents: Query<'w, 's, &'static R, BaseQueryFilter<R>>,
+    transforms: TransformsQuery<'w, 's, R>,
 
     source_markers: &'p SourceMarkers<'s>,
     propagation_sources: &'p PropagationSources,
@@ -342,7 +347,7 @@ impl SourceMarkers<'_> {
     }
 }
 
-impl TaskRunner for MarkDirtySubtreesTaskRunner<'_, '_, '_> {
+impl<R: Relationship> TaskRunner for MarkDirtySubtreesTaskRunner<'_, '_, '_, R> {
     type Task = Entity;
 
     type WorkerLocal<'w> = RefMut<'w, Vec<Entity>>;
@@ -422,8 +427,8 @@ impl TaskRunner for MarkDirtySubtreesTaskRunner<'_, '_, '_> {
     }
 }
 
-fn mark_dirty_subtrees(
-    mut param: MarkDirtySubtreesParams<'_, '_>,
+fn mark_dirty_subtrees<R: Relationship>(
+    mut param: MarkDirtySubtreesParams<'_, '_, R>,
     source_markers: &mut SourceMarkers<'_>,
     propagation_candidates: &mut Vec<Entity>,
     propagation_sources: &mut PropagationSources,
@@ -483,28 +488,29 @@ fn mark_dirty_subtrees(
     );
 }
 
-type ChildTransformsQueryData<'a> = (
+type ChildTransformsQueryData<'a, R> = (
     &'a Transform,
-    &'a ChildOf,
+    &'a R,
     TableId,
     TableRow,
-    Option<&'a Children>,
+    Option<&'a <R as Relationship>::RelationshipTarget>,
 );
 
 #[derive(SystemParam)]
-struct PropagateTransformParams<'w, 's> {
-    parent_query: Query<'w, 's, Option<&'static Children>, BaseQueryFilter>,
-    child_query: Query<'w, 's, ChildTransformsQueryData<'static>, BaseQueryFilter>,
-    transform_query: Query<'w, 's, Mut<'static, GlobalTransform>, BaseQueryFilter>,
+struct PropagateTransformParams<'w, 's, R: Relationship> {
+    parent_query:
+        Query<'w, 's, Option<&'static <R as Relationship>::RelationshipTarget>, BaseQueryFilter<R>>,
+    child_query: Query<'w, 's, ChildTransformsQueryData<'static, R>, BaseQueryFilter<R>>,
+    transform_query: Query<'w, 's, Mut<'static, GlobalTransform>, BaseQueryFilter<R>>,
 }
 
-struct PropagateTransformTaskRunner<'o, 'w, 's> {
-    params: PropagateTransformParams<'w, 's>,
+struct PropagateTransformTaskRunner<'o, 'w, 's, R: Relationship> {
+    params: PropagateTransformParams<'w, 's, R>,
     source_markers: &'o SourceMarkers<'s>,
     static_optimizations: StaticTransformOptimizations,
 }
 
-impl TaskRunner for PropagateTransformTaskRunner<'_, '_, '_> {
+impl<R: Relationship> TaskRunner for PropagateTransformTaskRunner<'_, '_, '_, R> {
     type Task = Entity;
 
     type WorkerLocal<'w> = ();
@@ -527,8 +533,8 @@ impl TaskRunner for PropagateTransformTaskRunner<'_, '_, '_> {
         let mut curr = Some((entity, &*parent_transform, changed, children));
 
         while let Some((entity, parent_transform, parent_changed, children)) = curr.take() {
-            // Double check that there are no duplicates in `Children`.
-            // This will be unnecessary once `Children` guarantees uniqueness.
+            // Double check that there are no duplicates in `RelationshipTarget`.
+            // This will be unnecessary once `RelationshipTarget` guarantees uniqueness.
             debug_assert_eq!(
                 children
                     .iter()
@@ -537,16 +543,16 @@ impl TaskRunner for PropagateTransformTaskRunner<'_, '_, '_> {
                 children.len()
             );
 
-            for &child in children {
+            for child in children.iter() {
                 let Ok((transform, parent, table_id, table_row, child_children)) =
                     self.params.child_query.get(child)
                 else {
                     continue;
                 };
 
-                // Soundness check: we are iterating over `Children`, but the source of truth of whether
-                // an entity is actually a child if `ChildOf`. We double check this to avoid processing
-                // the same entity twice if the
+                // Soundness check: we are iterating over `RelationshipTarget`, but the source of truth of whether
+                // an entity is actually a child if `Relationship`. We double check this to avoid processing
+                // the same entity twice if the hierarchy is malformed.
                 assert_eq!(entity, parent.get(), "Malformed hierarchy. This probably means that your hierarchy has been improperly maintained, or contains a cycle");
 
                 // If static optimizations are enabled we only process an entity as long as either the
@@ -596,8 +602,8 @@ impl TaskRunner for PropagateTransformTaskRunner<'_, '_, '_> {
     }
 }
 
-fn propagate_transform_dirty_subtrees(
-    params: PropagateTransformParams<'_, '_>,
+fn propagate_transform_dirty_subtrees<R: Relationship>(
+    params: PropagateTransformParams<'_, '_, R>,
     source_markers: &SourceMarkers<'_>,
     static_optimizations: StaticTransformOptimizations,
     propagation_sources: &mut PropagationSources,
@@ -638,7 +644,13 @@ mod test {
         let offset_transform = |offset| Transform::from_xyz(offset, offset, offset);
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         let mut command_queue = CommandQueue::default();
@@ -690,7 +702,13 @@ mod test {
         let mut world = World::new();
         world.insert_resource(StaticTransformOptimizations::default());
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
 
         let a = world.spawn(Transform::from_xyz(10.0, 0.0, 0.0)).id();
         let b = world.spawn(Transform::from_xyz(100.0, 0.0, 0.0)).id();
@@ -738,7 +756,13 @@ mod test {
         let mut world = World::default();
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         // Root entity
@@ -769,7 +793,13 @@ mod test {
         let mut world = World::default();
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         // Root entity
@@ -802,7 +832,13 @@ mod test {
         let mut world = World::default();
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         // Add parent entities
@@ -877,7 +913,11 @@ mod test {
 
         app.add_systems(
             Update,
-            (propagate_transforms, sync_simple_transforms).chain(),
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
         )
         .insert_resource(StaticTransformOptimizations::default());
 
@@ -931,7 +971,7 @@ mod test {
             // It is unsound for this unsafe system to encounter a cycle without panicking. This
             // requirement only applies to systems with unsafe parallel traversal that result in
             // aliased mutability during a cycle.
-            propagate_transforms,
+            propagate_transforms::<ChildOf>,
         );
 
         fn setup_world(world: &mut World) -> (Entity, Entity) {
@@ -983,7 +1023,13 @@ mod test {
 
         // Create transform propagation schedule
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         // Spawn a `Transform` entity with a local translation of `Vec3::ONE`
@@ -1038,7 +1084,13 @@ mod test {
         let mut world = World::default();
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((propagate_transforms, sync_simple_transforms).chain());
+        schedule.add_systems(
+            (
+                propagate_transforms::<ChildOf>,
+                sync_simple_transforms::<ChildOf>,
+            )
+                .chain(),
+        );
         world.insert_resource(StaticTransformOptimizations::default());
 
         let roots: Vec<Entity> = (0..ROOT_COUNT)
