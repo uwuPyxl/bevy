@@ -6,7 +6,7 @@ pub mod primitives;
 mod projection;
 pub mod visibility;
 
-use bevy_ecs::schedule::SystemSet;
+use bevy_ecs::{hierarchy::ChildOf, schedule::SystemSet};
 pub use camera::*;
 pub use clear_color::*;
 pub use components::*;
@@ -21,7 +21,7 @@ impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClearColor>().add_plugins((
             CameraProjectionPlugin,
-            visibility::VisibilityPlugin,
+            visibility::VisibilityPlugin::<ChildOf>::default(),
             visibility::VisibilityRangePlugin,
         ));
     }

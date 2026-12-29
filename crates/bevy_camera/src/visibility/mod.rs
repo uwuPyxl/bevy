@@ -34,6 +34,7 @@ use core::any::TypeId;
 
 use bevy_ecs::entity::EntityHashMap;
 use bevy_ecs::lifecycle::HookContext;
+use bevy_ecs::relationship::Relationship;
 use bevy_ecs::world::DeferredWorld;
 use bevy_mesh::skinning::{
     entity_aabb_from_skinned_mesh_bounds, SkinnedMesh, SkinnedMeshInverseBindposes,
@@ -497,9 +498,17 @@ pub enum VisibilitySystems {
     MarkNewlyHiddenEntitiesInvisible,
 }
 
-pub struct VisibilityPlugin;
+/// The plugin for handling visibility.
+/// `R` is the Relationship over which Visibility is inherited.
+pub struct VisibilityPlugin<R>(std::marker::PhantomData<R>);
 
-impl Plugin for VisibilityPlugin {
+impl<R> Default for VisibilityPlugin<R> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+
+impl<R: Relationship> Plugin for VisibilityPlugin<R> {
     fn build(&self, app: &mut bevy_app::App) {
         use VisibilitySystems::*;
 
@@ -533,7 +542,7 @@ impl Plugin for VisibilityPlugin {
                     (calculate_bounds, update_skinned_mesh_bounds)
                         .chain()
                         .in_set(CalculateBounds),
-                    (visibility_propagate_system, reset_view_visibility)
+                    (visibility_propagate_system::<R>, reset_view_visibility)
                         .in_set(VisibilityPropagate),
                     (check_visibility_cpu_culling, check_visibility_gpu_culling)
                         .in_set(CheckVisibility),
@@ -649,17 +658,22 @@ pub fn update_frusta(
     }
 }
 
-fn visibility_propagate_system(
+fn visibility_propagate_system<R: Relationship>(
     changed: Query<
-        (Entity, &Visibility, Option<&ChildOf>, Option<&Children>),
+        (
+            Entity,
+            &Visibility,
+            Option<&R>,
+            Option<&R::RelationshipTarget>,
+        ),
         (
             With<InheritedVisibility>,
-            Or<(Changed<Visibility>, Changed<ChildOf>)>,
+            Or<(Changed<Visibility>, Changed<R>)>,
         ),
     >,
     mut visibility_query: Query<(&Visibility, &mut InheritedVisibility)>,
-    children_query: Query<&Children, (With<Visibility>, With<InheritedVisibility>)>,
-    mut removed_child_of: RemovedComponents<ChildOf>,
+    children_query: Query<&R::RelationshipTarget, (With<Visibility>, With<InheritedVisibility>)>,
+    mut removed_child_of: RemovedComponents<R>,
 ) {
     for (entity, visibility, child_of, children) in &changed {
         let is_visible = match visibility {
@@ -667,7 +681,7 @@ fn visibility_propagate_system(
             Visibility::Hidden => false,
             // fall back to true if no parent is found or parent lacks components
             Visibility::Inherited => child_of
-                .and_then(|c| visibility_query.get(c.parent()).ok())
+                .and_then(|c| visibility_query.get(c.get()).ok())
                 .is_none_or(|(_, x)| x.get()),
         };
         let (_, mut inherited_visibility) = visibility_query
@@ -681,14 +695,18 @@ fn visibility_propagate_system(
             inherited_visibility.0 = is_visible;
 
             // Recursively update the visibility of each child.
-            for &child in children.into_iter().flatten() {
-                let _ =
-                    propagate_recursive(is_visible, child, &mut visibility_query, &children_query);
+            for child in children.into_iter().map(|c| c.iter()).flatten() {
+                let _ = propagate_recursive::<R>(
+                    is_visible,
+                    child,
+                    &mut visibility_query,
+                    &children_query,
+                );
             }
         }
     }
 
-    // Previous loop did not consider entities who just had their ChildOf component removed.
+    // Previous loop did not consider entities who just had their Relationship component removed.
     for entity in removed_child_of.read() {
         let Ok((visibility, mut inherited_visibility)) = visibility_query.get_mut(entity) else {
             continue;
@@ -703,19 +721,29 @@ fn visibility_propagate_system(
         if inherited_visibility.get() != is_visible {
             inherited_visibility.0 = is_visible;
 
-            for &child in children_query.get(entity).ok().into_iter().flatten() {
-                let _ =
-                    propagate_recursive(is_visible, child, &mut visibility_query, &children_query);
+            for child in children_query
+                .get(entity)
+                .ok()
+                .into_iter()
+                .map(|c| c.iter())
+                .flatten()
+            {
+                let _ = propagate_recursive::<R>(
+                    is_visible,
+                    child,
+                    &mut visibility_query,
+                    &children_query,
+                );
             }
         }
     }
 }
 
-fn propagate_recursive(
+fn propagate_recursive<R: Relationship>(
     parent_is_visible: bool,
     entity: Entity,
     visibility_query: &mut Query<(&Visibility, &mut InheritedVisibility)>,
-    children_query: &Query<&Children, (With<Visibility>, With<InheritedVisibility>)>,
+    children_query: &Query<&R::RelationshipTarget, (With<Visibility>, With<InheritedVisibility>)>,
     // BLOCKED: https://github.com/rust-lang/rust/issues/31436
     // We use a result here to use the `?` operator. Ideally we'd use a try block instead
 ) -> Result<(), ()> {
@@ -734,8 +762,14 @@ fn propagate_recursive(
         inherited_visibility.0 = is_visible;
 
         // Recursively update the visibility of each child.
-        for &child in children_query.get(entity).ok().into_iter().flatten() {
-            let _ = propagate_recursive(is_visible, child, visibility_query, children_query);
+        for child in children_query
+            .get(entity)
+            .ok()
+            .into_iter()
+            .map(|c| c.iter())
+            .flatten()
+        {
+            let _ = propagate_recursive::<R>(is_visible, child, visibility_query, children_query);
         }
     }
 
@@ -969,7 +1003,7 @@ mod test {
     #[test]
     fn visibility_propagation() {
         let mut app = App::new();
-        app.add_systems(Update, visibility_propagate_system);
+        app.add_systems(Update, visibility_propagate_system::<ChildOf>);
 
         let root1 = app.world_mut().spawn(Visibility::Hidden).id();
         let root1_child1 = app.world_mut().spawn(Visibility::default()).id();
@@ -1060,7 +1094,7 @@ mod test {
         // Setup the world and schedule
         let mut app = App::new();
 
-        app.add_systems(Update, visibility_propagate_system);
+        app.add_systems(Update, visibility_propagate_system::<ChildOf>);
 
         // Create entities with visibility and hierarchy
         let parent1 = app.world_mut().spawn((Visibility::Hidden,)).id();
@@ -1112,7 +1146,7 @@ mod test {
         // Setup the world and schedule
         let mut app = App::new();
 
-        app.add_systems(Update, visibility_propagate_system);
+        app.add_systems(Update, visibility_propagate_system::<ChildOf>);
 
         // Create entities with visibility and hierarchy
         let parent = app.world_mut().spawn((Visibility::Hidden,)).id();
@@ -1153,7 +1187,7 @@ mod test {
         use Visibility::{Hidden, Inherited, Visible};
 
         let mut app = App::new();
-        app.add_systems(Update, visibility_propagate_system);
+        app.add_systems(Update, visibility_propagate_system::<ChildOf>);
 
         let root1 = app.world_mut().spawn(Visible).id();
         let root1_child1 = app.world_mut().spawn(Inherited).id();
@@ -1211,7 +1245,7 @@ mod test {
     fn visibility_propagation_change_detection() {
         let mut world = World::new();
         let mut schedule = Schedule::default();
-        schedule.add_systems(visibility_propagate_system);
+        schedule.add_systems(visibility_propagate_system::<ChildOf>);
 
         // Set up an entity hierarchy.
 
@@ -1287,7 +1321,7 @@ mod test {
     fn visibility_propagation_with_invalid_parent() {
         let mut world = World::new();
         let mut schedule = Schedule::default();
-        schedule.add_systems(visibility_propagate_system);
+        schedule.add_systems(visibility_propagate_system::<ChildOf>);
 
         let parent = world.spawn(()).id();
         let child = world.spawn(Visibility::default()).id();
@@ -1374,7 +1408,7 @@ mod test {
             bevy_asset::AssetPlugin::default(),
             bevy_mesh::MeshPlugin,
             bevy_transform::TransformPlugin::<ChildOf>::default(),
-            VisibilityPlugin,
+            VisibilityPlugin::<ChildOf>::default(),
         ));
 
         #[derive(Resource, Default)]
@@ -1510,7 +1544,7 @@ mod test {
             bevy_asset::AssetPlugin::default(),
             bevy_mesh::MeshPlugin,
             bevy_transform::TransformPlugin::<ChildOf>::default(),
-            VisibilityPlugin,
+            VisibilityPlugin::<ChildOf>::default(),
         ));
         app
     }

@@ -1119,7 +1119,7 @@ mod tests {
             TaskPoolPlugin::default(),
             AssetPlugin::default(),
             MeshPlugin,
-            VisibilityPlugin,
+            VisibilityPlugin::<ChildOf>::default(),
             MenuPlugin,
         ))
         .init_resource::<bevy_picking::hover::HoverMap>()

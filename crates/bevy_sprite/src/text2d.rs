@@ -452,32 +452,35 @@ mod tests {
 
     fn setup(scale_factor: f32, text_bundle: impl Bundle) -> (App, Entity, Entity) {
         let mut app = App::new();
-        app.add_plugins((TransformPlugin::<ChildOf>::default(), VisibilityPlugin))
-            .init_resource::<Assets<bevy_mesh::Mesh>>()
-            .init_resource::<Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>>()
-            .init_resource::<Assets<Font>>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<FontAtlasSet>()
-            .init_resource::<TextPipeline>()
-            .init_resource::<FontCx>()
-            .init_resource::<LayoutCx>()
-            .init_resource::<ScaleCx>()
-            .init_resource::<TextIterScratch>()
-            .init_resource::<RemSize>()
-            .init_resource::<DefaultFontSource>()
-            .add_systems(
-                PostUpdate,
-                (detect_text_needs_rerender, update_text2d_layout)
-                    .chain()
-                    .before(AssetEventSystems)
-                    .before(VisibilitySystems::CalculateBounds),
-            )
-            .add_systems(
-                PostUpdate,
-                calculate_bounds_text2d
-                    .in_set(VisibilitySystems::CalculateBounds)
-                    .after(update_text2d_layout),
-            );
+        app.add_plugins((
+            TransformPlugin::<ChildOf>::default(),
+            VisibilityPlugin::<ChildOf>::default(),
+        ))
+        .init_resource::<Assets<bevy_mesh::Mesh>>()
+        .init_resource::<Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>>()
+        .init_resource::<Assets<Font>>()
+        .init_resource::<Assets<Image>>()
+        .init_resource::<FontAtlasSet>()
+        .init_resource::<TextPipeline>()
+        .init_resource::<FontCx>()
+        .init_resource::<LayoutCx>()
+        .init_resource::<ScaleCx>()
+        .init_resource::<TextIterScratch>()
+        .init_resource::<RemSize>()
+        .init_resource::<DefaultFontSource>()
+        .add_systems(
+            PostUpdate,
+            (detect_text_needs_rerender, update_text2d_layout)
+                .chain()
+                .before(AssetEventSystems)
+                .before(VisibilitySystems::CalculateBounds),
+        )
+        .add_systems(
+            PostUpdate,
+            calculate_bounds_text2d
+                .in_set(VisibilitySystems::CalculateBounds)
+                .after(update_text2d_layout),
+        );
 
         // A font is needed to ensure the text is laid out with an actual size.
         load_internal_binary_asset!(
